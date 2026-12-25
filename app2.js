@@ -34,6 +34,9 @@ function pageTeamAgent(){return `
             </select>
           </div>
         </div>
+        <div class="fg" style="margin-bottom:12px"><label>Xodim (filtr)</label>
+          <select id="team-emp-sel" onchange="renderTeamAgentPage()"><option value="">— Barcha xodimlar —</option></select>
+        </div>
         <div id="team-list"><div class="alert alert-i">Yuklanmoqda...</div></div>
       </div>
     </div>
@@ -47,8 +50,19 @@ async function renderTeamAgentPage(){
   if(filter==='week'){const w=new Date();w.setDate(w.getDate()-7);from=w.toISOString().split('T')[0];}
   if(filter==='month'){const m=new Date();m.setMonth(m.getMonth()-1);from=m.toISOString().split('T')[0];}
   // role:'manager' — backend mgrId bo'yicha jamoani (o'ziga bo'ysunuvchi agentlarni) qaytaradi
-  const visits=await apiGet('getMyVisits',{empId:ST.user.id,role:'manager',from,to:today},false).catch(()=>[]);
-  const list=Array.isArray(visits)?visits.filter(v=>v.empId!==ST.user.id):[]; // faqat boshqa agentlar (o'zi emas)
+  // role:'allpharm' — HAMMA xodimlarning faqat APTEKA vizitlari; avval o'z jamoasi, keyin boshqalar
+  const visits=await apiGet('getMyVisits',{empId:ST.user.id,role:'allpharm',from,to:today},false).catch(()=>[]);
+  let list=Array.isArray(visits)?visits.filter(v=>v.empId!==ST.user.id&&v.type!=='doctor'):[];
+  const tsel=document.getElementById('team-emp-sel');
+  if(tsel){
+    const keep=tsel.value;
+    const uniq=[...new Map(list.map(v=>[v.empId,{n:v.empName||v.empId,t:!!v.inTeam}])).entries()]
+      .sort((a,b)=>(b[1].t-a[1].t)||a[1].n.localeCompare(b[1].n));
+    tsel.innerHTML='<option value="">— Barcha xodimlar —</option>'+uniq.map(([id,o])=>`<option value="${id}">${o.t?'':'· '}${o.n}</option>`).join('');
+    tsel.value=keep;
+    if(tsel.value) list=list.filter(v=>v.empId===tsel.value);
+  }
+  list.sort((a,b)=>((b.inTeam?1:0)-(a.inTeam?1:0)));
   if(!list.length){el.innerHTML='<div class="alert alert-i">Bu davrda jamoa vizitlari yo\'q</div>';return;}
   // Har bir xodim uchun ALOHIDA guruh (aralashmasin) — #5
   const byEmp={};
