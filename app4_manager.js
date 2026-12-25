@@ -58,7 +58,8 @@ async function renderAdminHistory(){
         const isMgrView=(ST.user.role==='manager'||ST.user.role==='admin'||(ST.user.role==='ta'&&ST.user.isTeamLead));
         return `
         <div class="vcard" onclick="showHistDetail('${date}',${i})"
-          style="margin-bottom:6px;cursor:pointer${isMgrView&&isShubhali?';background:#fff0f0;border-color:#ffb3b3':''}">
+          style="margin-bottom:6px;cursor:pointer${isMgrView&&(isShubhali||v.unplanned)?';background:#fff0f0;border-color:#ffb3b3':''}">
+          ${isMgrView&&v.unplanned?'<div style="font-size:11px;font-weight:700;color:#c0392b;margin-bottom:4px">📌 Rejada yo\'q — shu sanada rejaga qo\'shilmagan obyekt</div>':''}
           <div class="vcard-h">
             <span><b>${v.doctor||v.target||''}</b></span>
             <span class="bdg ${v.result==='ISHLAYDI'?'bdg-g':v.result==='QABUL QILMADI'?'bdg-r':'bdg-y'}">${v.result||'OK'}</span>
@@ -109,9 +110,40 @@ function pageManagerDashboard(){
     <div class="card hide" id="mgr-absent-card"><div class="card-h">Bugun ishga chiqmaganlar</div>
       <div class="card-b" id="mgr-absent-list"></div>
     </div>
+    <div class="card hide" id="admin-debuglog-card"><div class="card-h">Vizit saqlash diagnostikasi (Debug_Log)</div>
+      <div class="card-b">
+        <div class="rg" style="margin-bottom:8px">
+          <input type="date" id="debuglog-date" value="${todayStr()}" style="flex:1" />
+          <button class="btn btn-p" onclick="loadDebugLogSummary()">Ko'rish</button>
+        </div>
+        <div id="debuglog-result"></div>
+      </div>
+    </div>
   </div>`;
 }
 
+async function loadDebugLogSummary(){
+  const dateEl=document.getElementById('debuglog-date');
+  const resEl=document.getElementById('debuglog-result');
+  if(!resEl)return;
+  resEl.innerHTML='<div class="alert alert-i">Yuklanmoqda...</div>';
+  const data=await apiGet('summarizeDebugLog',{date:dateEl?.value||todayStr()},false).catch(e=>({error:e.message}));
+  if(data.error){ resEl.innerHTML='<div class="alert alert-r">'+data.error+'</div>'; return; }
+  const cats=data.byOutcomeCategory||{};
+  const catRows=Object.entries(cats).map(function(entry){
+    var k=entry[0],v=entry[1];
+    var color=(k==='SAVED_OK')?'var(--ok)':'var(--danger)';
+    return '<div class="vcard-meta">'+k+': <b style="color:'+color+'">'+v+'</b></div>';
+  }).join('');
+  const empRows=Object.entries(data.byEmployee||{}).map(function(entry){
+    var id=entry[0],e=entry[1];
+    var badgeClass=(e.failed>0)?'bdg-r':'bdg-g';
+    var reasonsHtml=e.reasons.length?('<div class="vcard-meta" style="color:var(--danger)">'+e.reasons.join(' | ')+'</div>'):'';
+    return '<div class="vcard" style="margin-bottom:6px"><div class="vcard-h"><span class="vcard-name">'+id+'</span><span class="bdg '+badgeClass+'">'+e.saved+'/'+e.total+'</span></div>'+reasonsHtml+'</div>';
+  }).join('');
+  const emptyMsg='<div class="vcard-meta">Malumot yoq</div>';
+  resEl.innerHTML='<div style="font-weight:700;margin-bottom:6px">Jami urinishlar: '+data.totalAttempts+'</div>'+catRows+'<div style="margin-top:10px;font-weight:700">Xodimlar boyicha:</div>'+(empRows||emptyMsg);
+}
 async function renderMgrDashboard(){
   try{
     const[kpi,promos,bal,absent]=await Promise.all([
@@ -127,6 +159,10 @@ async function renderMgrDashboard(){
         absentCard.classList.remove('hide');
         absentList.innerHTML=absent.map(a=>`<div class="vcard-meta">${a.name}${a.mgrName?' · '+a.mgrName:''}</div>`).join('');
       } else absentCard.classList.add('hide');
+    }
+    if(ST.user.role==='admin'){
+      const dbgCard=document.getElementById('admin-debuglog-card');
+      // Debug_Log kartasi foydalanuvchi talabi bilan o'chirilgan — ko'rsatilmaydi
     }
     if(bal){
       ST.mgrBalance=bal;
@@ -582,7 +618,11 @@ function pagePlanManager(){
   <div class="page" id="page-planmgr">
     <div class="card">
       <div class="card-h">Med Vakili rejalari${isAdmin?' (Ko\'rish)':' (Tasdiqlash)'}</div>
-      <div class="card-b" id="plan-mgr-list"><div class="alert alert-i">Yuklanmoqda...</div></div>
+      <div class="card-b">
+        <div class="fg" style="margin-bottom:10px"><label>Xodim (filtr)</label>
+          <select id="plan-emp-sel" onchange="renderPlansManagerView()"><option value="">— Barchasi —</option></select></div>
+        <div id="plan-mgr-list"><div class="alert alert-i">Yuklanmoqda...</div></div>
+      </div>
     </div>
   </div>`;
 }
@@ -597,9 +637,19 @@ async function renderPlansManagerView(){
   });
   if(!validPlans.length){el.innerHTML='<div class="alert alert-i">Rejalar yo\'q</div>';return;}
   const isAdmin=ST.user.role==='admin';
+  // Xodim filtri
+  const psel=document.getElementById('plan-emp-sel');
+  let shownPlans=validPlans;
+  if(psel){
+    const keep=psel.value;
+    const names=[...new Set(validPlans.map(p=>p['Hodim Ismi']||p.empName||'Noma\'lum'))].sort();
+    psel.innerHTML='<option value="">— Barchasi —</option>'+names.map(n=>`<option value="${n.replace(/"/g,'&quot;')}">${n}</option>`).join('');
+    psel.value=keep;
+    if(psel.value) shownPlans=validPlans.filter(p=>(p['Hodim Ismi']||p.empName||'Noma\'lum')===psel.value);
+  }
   // Hodim bo'yicha guruhlash
   const byEmp={};
-  validPlans.forEach(p=>{
+  shownPlans.forEach(p=>{
     const name=p['Hodim Ismi']||p.empName||'Noma\'lum';
     if(!byEmp[name])byEmp[name]=[];byEmp[name].push(p);
   });
@@ -694,6 +744,8 @@ function pageTeamKPI(){
       <div class="card-b">
         <div class="fg"><label>Sana</label>
           <input type="date" id="kpi-date" value="${todayStr()}" onchange="renderTeamKPI()" /></div>
+        <div class="fg"><label>Xodim (filtr)</label>
+          <select id="kpi-emp-sel" onchange="renderTeamKPI()"><option value="">— Barchasi —</option></select></div>
         <div id="kpi-team" class="alert alert-i">Yuklanmoqda...</div>
       </div>
     </div>
@@ -705,10 +757,14 @@ async function renderTeamKPI(){
   const effRole=(ST.user.role==='ta'&&ST.user.isTeamLead)?'manager':ST.user.role;
   const kpi=await apiGet('getKPI',{role:effRole,empId:ST.user.id,date},false).catch(()=>({}));
   const el=document.getElementById('kpi-team');if(!el)return;
-  const entries=Object.entries(kpi).filter(([id,s])=>{
+  let entries=Object.entries(kpi).filter(([id,s])=>{
     const r=(s.role||'').toLowerCase();
     return r!=='manager'&&r!=='admin';
   });
+  { const ks=document.getElementById('kpi-emp-sel');
+    if(ks){ const keep=ks.value;
+      ks.innerHTML='<option value="">— Barchasi —</option>'+entries.map(([id,s])=>`<option value="${id}">${s.empName||id}</option>`).join('');
+      ks.value=keep; if(ks.value) entries=entries.filter(([id])=>id===ks.value); } }
   if(!entries.length){el.innerHTML='<div class="alert alert-i">Bu sana uchun ma\'lumot yo\'q</div>';el.className='';return;}
   el.className='';
   const isAgentTeam=(ST.user.role==='ta'&&ST.user.isTeamLead);
