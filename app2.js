@@ -669,10 +669,41 @@ function pagePlan(){return `
     </div>
   </div>`;}
 
-let planFilter='day',apTarget=null;
+let planFilter='day',apTarget=null,planOffset=0;
 function setPlanFilter(el,f){
   document.querySelectorAll('#page-plan .frow3 .ropt').forEach(e=>e.classList.remove('on'));
-  el.classList.add('on');planFilter=f;renderPlans();
+  el.classList.add('on');planFilter=f;planOffset=0;renderPlans();
+}
+function planShift(d){planOffset+=d;renderPlans();}
+function planShiftReset(){planOffset=0;renderPlans();}
+// Hafta (dushanba–yakshanba) yoki oy (1-sanadan oxirigacha) oralig'i; off — joriydan necha davr oldin/keyin
+const _UZ_OY=['Yanvar','Fevral','Mart','Aprel','May','Iyun','Iyul','Avgust','Sentabr','Oktabr','Noyabr','Dekabr'];
+function planRange(mode,off){
+  const iso=dt=>dt.getFullYear()+'-'+String(dt.getMonth()+1).padStart(2,'0')+'-'+String(dt.getDate()).padStart(2,'0');
+  const now=new Date();now.setHours(12,0,0,0);
+  if(mode==='month'){
+    const first=new Date(now.getFullYear(),now.getMonth()+off,1,12);
+    const last=new Date(now.getFullYear(),now.getMonth()+off+1,0,12);
+    return {from:iso(first),to:iso(last),label:_UZ_OY[first.getMonth()]+' '+first.getFullYear()};
+  }
+  const dow=(now.getDay()+6)%7;
+  const mon=new Date(now);mon.setDate(now.getDate()-dow+off*7);
+  const sun=new Date(mon);sun.setDate(mon.getDate()+6);
+  const f=d=>d.getDate()+' '+_UZ_OY[d.getMonth()].toLowerCase().slice(0,3);
+  return {from:iso(mon),to:iso(sun),label:f(mon)+' – '+f(sun)+' '+sun.getFullYear()};
+}
+// getPlans uchun bugundan necha kun orqaga/oldinga o'qish kerakligi
+function planBackFwd(from,to){
+  const t=new Date();t.setHours(12,0,0,0);
+  const dd=x=>Math.round((new Date(x+'T12:00:00')-t)/86400000);
+  return {back:Math.min(400,Math.max(1,-dd(from)+1)),fwd:Math.min(400,Math.max(1,dd(to)+1))};
+}
+function planNavHtml(mode,off,label,fnPrev,fnNext,fnReset){
+  return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px">
+    <button class="btn btn-o" style="padding:6px 12px" onclick="${fnPrev}">◀</button>
+    <div style="text-align:center;font-weight:700;font-size:13px">${label}${off!==0?` <span style="color:var(--primary);cursor:pointer;font-size:11px;text-decoration:underline" onclick="${fnReset}">(joriy)</span>`:''}</div>
+    <button class="btn btn-o" style="padding:6px 12px" onclick="${fnNext}">▶</button>
+  </div>`;
 }
 function toggleAddPlanForm(){
   document.getElementById('add-plan-card').classList.toggle('hide');
@@ -763,7 +794,9 @@ async function renderPlans(){
   let loadErr='';
   try{
     const t0=Date.now();
-    const fresh=await apiGet('getPlans',(planFilter==='month'?{empId:ST.user.id,role:ST.user.role,back:35,fwd:35}:{empId:ST.user.id,role:ST.user.role,back:7,fwd:7}),false).catch(e=>{loadErr=(e&&e.message)||'tarmoq xatosi';return null;});
+    const _pr=(planFilter==='day')?null:planRange(planFilter,planOffset);
+    const _bf=_pr?planBackFwd(_pr.from,_pr.to):{back:7,fwd:7};
+    const fresh=await apiGet('getPlans',{empId:ST.user.id,role:ST.user.role,back:_bf.back,fwd:_bf.fwd},false).catch(e=>{loadErr=(e&&e.message)||'tarmoq xatosi';return null;});
     if(fresh&&fresh.error) loadErr=String(fresh.error);
     else if(fresh&&!Array.isArray(fresh)) loadErr='kutilmagan javob';
     if(loadErr) console.warn('getPlans xato:',loadErr,(Date.now()-t0)+'ms');
@@ -781,21 +814,9 @@ async function renderPlans(){
   }catch(e){}
   const today=todayStr();let from=today,to=today;
   const _iso=function(dt){return dt.getFullYear()+'-'+String(dt.getMonth()+1).padStart(2,'0')+'-'+String(dt.getDate()).padStart(2,'0');};
-  if(planFilter==='week'){
-    // Joriy hafta (dushanbadan) + bugundan keyingi 7 kun — o'tgan kunlari ham, kelgusi kunlari ham ko'rinsin
-    const now=new Date();const dow=(now.getDay()+6)%7;
-    const mon=new Date(now);mon.setDate(now.getDate()-dow);
-    const sun=new Date(mon);sun.setDate(mon.getDate()+6);
-    const p7=new Date(now);p7.setDate(now.getDate()+7);
-    from=_iso(mon);to=_iso(sun>p7?sun:p7);
-  }
-  if(planFilter==='month'){
-    // Joriy oy boshidan (1-sana) oy oxirigacha / bugundan 1 oy keyingacha
-    const now=new Date();
-    const first=new Date(now.getFullYear(),now.getMonth(),1);
-    const last=new Date(now.getFullYear(),now.getMonth()+1,0);
-    const p1=new Date(now);p1.setMonth(now.getMonth()+1);
-    from=_iso(first);to=_iso(last>p1?last:p1);
+  let rangeLabel='';
+  if(planFilter==='week'||planFilter==='month'){
+    const pr=planRange(planFilter,planOffset);from=pr.from;to=pr.to;rangeLabel=pr.label;
   }
   const list=ST.plans.filter(p=>{
     const d=(p['Vizit sanasi']||p.date||'').toString().slice(0,10);
@@ -814,6 +835,7 @@ async function renderPlans(){
     // Sana formatini tekshiramiz
     console.log('Plans:', ST.plans.slice(0,3).map(p=>p['Vizit sanasi']||p.date));
   }
+  const navHtml=rangeLabel?planNavHtml(planFilter,planOffset,rangeLabel,'planShift(-1)','planShift(1)','planShiftReset()'):'';
   const errBanner=loadErr?('<div class="alert alert-w" style="margin-bottom:10px">Rejalarni serverdan yangilab bo\'lmadi ('+loadErr+'). <span style="text-decoration:underline;cursor:pointer;font-weight:700" onclick="renderPlans()">Qayta urinish</span></div>'):'';
   if(!list.length&&!extras.length){
     let hint='';
@@ -821,13 +843,13 @@ async function renderPlans(){
       const ds=[...new Set(ST.plans.map(p=>(p['Vizit sanasi']||p.date||'').toString().slice(0,10)).filter(Boolean))].sort();
       hint='<div style="font-size:12px;color:var(--muted);margin-top:6px">Sizda jami '+ST.plans.length+' ta reja bor (sanalari: '+ds.slice(-6).join(', ')+'). Tanlangan davr: '+from+' – '+to+'</div>';
     }
-    el.innerHTML=errBanner+'<div class="alert alert-i">Bu davr uchun reja yo\'q'+(/[?&]debug=1/.test(location.search)?hint:'')+'</div>';
+    el.innerHTML=navHtml+errBanner+'<div class="alert alert-i">Bu davr uchun reja yo\'q'+(/[?&]debug=1/.test(location.search)?hint:'')+'</div>';
     if(/[?&]debug=1/.test(location.search))attachPlanDiag(el);
     return;
   }
   const byDate={};list.forEach(p=>{const d=(p['Vizit sanasi']||p.date||'').toString().slice(0,10);if(!byDate[d])byDate[d]=[];byDate[d].push(p);});
   extras.forEach(v=>{if(!byDate[v.date])byDate[v.date]=[];byDate[v.date].push({__unplanned:true,v:v});});
-  el.innerHTML=errBanner+Object.entries(byDate).sort().map(([date,plans])=>`
+  el.innerHTML=navHtml+errBanner+Object.entries(byDate).sort().map(([date,plans])=>`
     <div style="margin-bottom:14px">
       <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;
         letter-spacing:.5px;margin-bottom:6px;padding:5px 0;border-bottom:1px solid var(--border)">
