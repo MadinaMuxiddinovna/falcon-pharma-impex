@@ -145,7 +145,7 @@ function vfAddDocToPlanObj(){
   const o=document.getElementById('nd-obj');
   if(o){ o.value=latinClean_(L.object||''); } // oldindan to'ldiriladi, lekin o'zgartirish mumkin (qotirilmaydi)
   const d=document.getElementById('nd-dist');
-  if(d&&L.district){ d.value=L.district; }
+  if(d&&L.district){ d.value=canonDistrict_(L.district); }
   const f=document.getElementById('nd-familiya'); if(f) f.focus();
 }
 
@@ -184,8 +184,8 @@ function vfSearchDoc(q, isFocus) {
   }
   // O'z rayoni natijalari birinchi chiqadi
   res = res.slice().sort((a,b)=>{
-    const ad=(a.district||'').toLowerCase()===dist?0:1;
-    const bd=(b.district||'').toLowerCase()===dist?0:1;
+    const ad=distKey_(a.district)===distKey_(dist)?0:1;
+    const bd=distKey_(b.district)===distKey_(dist)?0:1;
     return ad-bd;
   }).slice(0, 10);
   window._docSearchRes = res;
@@ -305,13 +305,29 @@ const UZ_REGIONS_TUMANLAR={
   "namangan":["Chortoq","Chust","Kosonsoy","Mingbuloq","Namangan","Namangan shahri","Norin","Pop","To'raqo'rg'on","Uchqo'rg'on","Uychi","Yangiqo'rg'on"],
   "navoiy":["Konimex","Karmana","Qiziltepa","Navbahor","Nurota","Tomdi","Uchquduq","Xatirchi"],
   "qashqadaryo":["Chiroqchi","Dehqonobod","G'uzor","Qamashi","Qarshi","Koson","Kasbi","Kitob","Ko'kdala","Mirishkor","Muborak","Nishon","Shahrisabz","Yakkabog'"],
-  "samarqand":["Bulung'ur","Ishtixon","Jomboy","Kattaqo'rg'on","Qo'shrabot","Narpay","Nurobod","Oqdaryo","Payariq","Pastdarg'om","Paxtachi","Samarqand","Toyloq","Urgut"],
+  "samarqand":["Bulung'ur","Ishtixon","Jomboy","Kattaqo'rg'on","Qo'shrabot","Narpay","Nurobod","Oqdaryo","Payariq","Pastdarg'om","Paxtachi","Samarqand shahri","Toyloq","Urgut"],
   "sirdaryo":["Boyovut","Guliston","Mirzaobod","Oqoltin","Sayxunobod","Sardoba","Sirdaryo","Xovos"],
   "surxondaryo":["Angor","Bandixon","Boysun","Denov","Jarqo'rg'on","Qiziriq","Qumqo'rg'on","Muzrabot","Oltinsoy","Sariosiyo","Sherobod","Sho'rchi","Termiz","Uzun"],
   "toshkent viloyati":["Bekobod","Bo'ka","Bo'stonliq","Chinoz","Qibray","Ohangaron","Oqqo'rg'on","Parkent","Piskent","Quyichirchiq","O'rtachirchiq","Toshkent tumani","Yangiyo'l","Yuqorichirchiq","Zangiota"],
   "xorazm":["Bog'ot","Gurlan","Xonqa","Hazorasp","Xiva","Qo'shko'pir","Shovot","Tuproqqal'a","Urganch","Yangiariq","Yangibozor"],
   "toshkent shahri":TASHKENT_SHAHAR_TUMANLAR,
 };
+// Tuman nomini solishtirish kaliti: apostrof/bo'shliq/registrga e'tibor bermaydi;
+// "Samarand shahri", "Samarqand" va "Samarqand shahri" bitta tuman hisoblanadi
+function distKey_(x){
+  let k=String(x||'').toLowerCase().replace(/[ʻʼ’`‘'´]/g,'').replace(/\s+/g,'');
+  if(k==='samarandshahri'||k==='samarqand')k='samarqandshahri';
+  return k;
+}
+// Ro'yxatdagi (to'g'ri yozilgan) nomni qaytaradi: "Mirzo Ulug'bek" -> "Mirzo Ulugbek"
+function canonDistrict_(x){
+  const k=distKey_(x);if(!k)return String(x||'').trim();
+  for(const key of Object.keys(UZ_REGIONS_TUMANLAR)){
+    const hit=UZ_REGIONS_TUMANLAR[key].find(t=>distKey_(t)===k);
+    if(hit)return hit;
+  }
+  return String(x||'').trim();
+}
 function normRegionKey(region){
   let r=String(region||'').toLowerCase();
   if(/[а-яёқғўҳ]/.test(r)){
@@ -333,10 +349,10 @@ function normRegionKey(region){
 // Region nomi tanilmasa ham, xodimning o'z tumani qaysi viloyatga tegishli ekanini
 // ro'yxatlar ichidan qidirib topadi — Toshkentga noto'g'ri qaytib ketishning oldini oladi
 function findRegionKeyByDistrict(districtName){
-  const d=String(districtName||'').trim().toLowerCase();
+  const d=distKey_(districtName);
   if(!d)return '';
   for(const key of Object.keys(UZ_REGIONS_TUMANLAR)){
-    if(UZ_REGIONS_TUMANLAR[key].some(t=>t.toLowerCase()===d))return key;
+    if(UZ_REGIONS_TUMANLAR[key].some(t=>distKey_(t)===d))return key;
   }
   return '';
 }
@@ -351,14 +367,18 @@ function vfBuildTumanOptions(){
   }
   const regionList=UZ_REGIONS_TUMANLAR[regionKey]||TASHKENT_SHAHAR_TUMANLAR;
   // Qoraqalpog'istonda oddiy "Nukus" kerak emas — faqat "Nukus shahri" va "Nukus tumani"
-  const ownF=regionKey==='qoraqalpogiston'?own.filter(x=>x.trim().toLowerCase()!=='nukus'):own;
-  const combined=[...new Set([...ownF,...regionList])].sort((a,b)=>{
+  const ownF0=regionKey==='qoraqalpogiston'?own.filter(x=>x.trim().toLowerCase()!=='nukus'):own;
+  const ownF=ownF0.map(canonDistrict_);
+  // Bir xil tuman ikki xil yozilishda chiqmasin (kalit bo'yicha takrorlarni olib tashlaymiz)
+  const _seen=new Set();
+  const uniqAll=[...ownF,...regionList].filter(t=>{const k=distKey_(t);if(_seen.has(k))return false;_seen.add(k);return true;});
+  const combined=uniqAll.sort((a,b)=>{
     // Qoraqalpog'istonda Nukus birinchi, qolganlari A-Z
     const na=/^nukus/i.test(a)?0:1, nb=/^nukus/i.test(b)?0:1;
     if(regionKey==='qoraqalpogiston'&&na!==nb)return na-nb;
     return a.localeCompare(b);
   });
-  const myFirst=own[0]||'';
+  const myFirst=canonDistrict_(own[0]||'');
   return combined.map(t=>`<option${t===myFirst?' selected':''}>${t}</option>`).join('');
 }
 function renderVfStep2Pharmacy() {
@@ -473,13 +493,22 @@ function vfValidateINN(input) {
 
 function vfSearchPharm(q, isFocus) {
   q = (q||'').trim();
-  const dist=(ST.user.district||'').toLowerCase();
+  const ownD=(ST.user.district||'').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean);
+  const dist=ownD[0]||'';
+  const ownK=ownD.map(distKey_);
+  const inOwn=r=>ownK.includes(distKey_(r.district));
+  const nz=distKey_;
+  const tshD=new Set(TASHKENT_SHAHAR_TUMANLAR.map(nz));
+  const inTsh=r=>tshD.has(nz(r.district));
+  const isTshTA=normRegionKey(ST.user.region)==='toshkent shahri';
   let res;
   if (q.length < 2) {
     if (!isFocus) { hideEl('vf-pharm-res'); return; }
     // Dorixona (yuridik shaxs) hudud bilan bog'lanmagan — bir kompaniyaning butun O'zbekiston
     // bo'ylab filiallari bo'lishi mumkin, shuning uchun hudud bo'yicha cheklamaymiz
-    res = dist ? ST.pharmacies.filter(r => (r.district||'').toLowerCase()===dist) : ST.pharmacies.slice();
+    // Toshkent shahridagi Torgoviy agent: shahar tumanlarining HAMMASI
+    if (isTshTA) res = ST.pharmacies.filter(r => inTsh(r) || inOwn(r));
+    else res = ownD.length ? ST.pharmacies.filter(inOwn) : ST.pharmacies.slice();
   } else {
     const ql = q.toLowerCase();
     res = ST.pharmacies.filter(r =>
@@ -490,8 +519,8 @@ function vfSearchPharm(q, isFocus) {
   const uniqMap=new Map();
   res.forEach(r=>{ if(!uniqMap.has(r.inn)) uniqMap.set(r.inn,r); });
   res = [...uniqMap.values()].sort((a,b)=>{
-    const ad=(a.district||'').toLowerCase()===dist?0:1;
-    const bd=(b.district||'').toLowerCase()===dist?0:1;
+    const ad=inOwn(a)?0:1;
+    const bd=inOwn(b)?0:1;
     return ad-bd;
   }).slice(0, 10);
   window._pharmSearchRes = res;
@@ -541,7 +570,7 @@ function vfSelectPharm(r) {
   const isNew=!!r._isNew;
   ST.visit.vals.branchNo = isNew?(r.branch||''):'';
   const branchInp=document.getElementById('vf-branch-no'); if(branchInp) branchInp.value=isNew?(r.branch||''):'';
-  const tumanSel=document.getElementById('vf-pharm-tuman'); if(tumanSel) tumanSel.value=isNew?(r.district||''):'';
+  const tumanSel=document.getElementById('vf-pharm-tuman'); if(tumanSel) tumanSel.value=isNew?canonDistrict_(r.district||''):'';
   ST.visit.vals.pharmTuman = isNew?(r.district||''):'';
   // Yangi qo'shilgan dorixonada ЛПР ma'lumoti allaqachon bo'lsa — qayta so'ramaymiz
   const lprNameInp=document.getElementById('vf-pharm-lpr-name'); if(lprNameInp) lprNameInp.value=isNew?(r.lprName||''):'';
