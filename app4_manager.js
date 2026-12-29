@@ -622,6 +622,7 @@ function pagePlanManager(){
         <div class="frow" style="margin-bottom:6px">
           <div class="fg"><label>Davr</label>
             <select id="plan-mode-sel" onchange="pmOffset=0;renderPlansManagerView()">
+              <option value="day">Kunlik</option>
               <option value="week" selected>Haftalik</option>
               <option value="month">Oylik</option>
             </select></div>
