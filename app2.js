@@ -681,6 +681,11 @@ const _UZ_OY=['Yanvar','Fevral','Mart','Aprel','May','Iyun','Iyul','Avgust','Sen
 function planRange(mode,off){
   const iso=dt=>dt.getFullYear()+'-'+String(dt.getMonth()+1).padStart(2,'0')+'-'+String(dt.getDate()).padStart(2,'0');
   const now=new Date();now.setHours(12,0,0,0);
+  if(mode==='day'){
+    const d=new Date(now);d.setDate(now.getDate()+off);
+    const wd=['Yakshanba','Dushanba','Seshanba','Chorshanba','Payshanba','Juma','Shanba'][d.getDay()];
+    return {from:iso(d),to:iso(d),label:d.getDate()+' '+_UZ_OY[d.getMonth()].toLowerCase()+' '+d.getFullYear()+', '+wd+(off===0?' (bugun)':'')};
+  }
   if(mode==='month'){
     const first=new Date(now.getFullYear(),now.getMonth()+off,1,12);
     const last=new Date(now.getFullYear(),now.getMonth()+off+1,0,12);
@@ -794,7 +799,7 @@ async function renderPlans(){
   let loadErr='';
   try{
     const t0=Date.now();
-    const _pr=(planFilter==='day')?null:planRange(planFilter,planOffset);
+    const _pr=planRange(planFilter,planOffset);
     const _bf=_pr?planBackFwd(_pr.from,_pr.to):{back:7,fwd:7};
     const fresh=await apiGet('getPlans',{empId:ST.user.id,role:ST.user.role,back:_bf.back,fwd:_bf.fwd},false).catch(e=>{loadErr=(e&&e.message)||'tarmoq xatosi';return null;});
     if(fresh&&fresh.error) loadErr=String(fresh.error);
@@ -815,7 +820,7 @@ async function renderPlans(){
   const today=todayStr();let from=today,to=today;
   const _iso=function(dt){return dt.getFullYear()+'-'+String(dt.getMonth()+1).padStart(2,'0')+'-'+String(dt.getDate()).padStart(2,'0');};
   let rangeLabel='';
-  if(planFilter==='week'||planFilter==='month'){
+  {
     const pr=planRange(planFilter,planOffset);from=pr.from;to=pr.to;rangeLabel=pr.label;
   }
   const list=ST.plans.filter(p=>{
