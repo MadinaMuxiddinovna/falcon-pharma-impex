@@ -619,21 +619,39 @@ function pagePlanManager(){
     <div class="card">
       <div class="card-h">Med Vakili rejalari${isAdmin?' (Ko\'rish)':' (Tasdiqlash)'}</div>
       <div class="card-b">
-        <div class="fg" style="margin-bottom:10px"><label>Xodim (filtr)</label>
-          <select id="plan-emp-sel" onchange="renderPlansManagerView()"><option value="">— Barchasi —</option></select></div>
+        <div class="frow" style="margin-bottom:6px">
+          <div class="fg"><label>Davr</label>
+            <select id="plan-mode-sel" onchange="pmOffset=0;renderPlansManagerView()">
+              <option value="week" selected>Haftalik</option>
+              <option value="month">Oylik</option>
+            </select></div>
+          <div class="fg"><label>Xodim (filtr)</label>
+            <select id="plan-emp-sel" onchange="renderPlansManagerView()"><option value="">— Barchasi —</option></select></div>
+        </div>
+        <div id="plan-mgr-nav"></div>
         <div id="plan-mgr-list"><div class="alert alert-i">Yuklanmoqda...</div></div>
       </div>
     </div>
   </div>`;
 }
+let pmOffset=0;
+function pmShift(d){pmOffset+=d;renderPlansManagerView();}
+function pmReset(){pmOffset=0;renderPlansManagerView();}
 async function renderPlansManagerView(){
-  const plans=await apiGet('getPlans',{empId:ST.user.id,role:ST.user.role},false).catch(()=>[]);
+  const mode=document.getElementById('plan-mode-sel')?.value||'week';
+  const pr=planRange(mode,pmOffset);
+  const bf=planBackFwd(pr.from,pr.to);
+  const navEl=document.getElementById('plan-mgr-nav');
+  if(navEl)navEl.innerHTML=planNavHtml(mode,pmOffset,pr.label,'pmShift(-1)','pmShift(1)','pmReset()');
+  const plans=await apiGet('getPlans',{empId:ST.user.id,role:ST.user.role,back:bf.back,fwd:bf.fwd},false).catch(()=>[]);
   ST.plans=plans||[];
   const el=document.getElementById('plan-mgr-list');if(!el)return;
   const validPlans=ST.plans.filter(p=>{
     const obj=p['Obyekt nomi']||p.targetName||'';
     const date=p['Vizit sanasi']||p.date||'';
-    return obj&&obj!=='undefined'&&obj!=='NaN'&&date&&date!=='undefined';
+    if(!(obj&&obj!=='undefined'&&obj!=='NaN'&&date&&date!=='undefined'))return false;
+    const d=String(date).slice(0,10);
+    return d>=pr.from&&d<=pr.to; // tanlangan hafta/oy rejalari
   });
   if(!validPlans.length){el.innerHTML='<div class="alert alert-i">Rejalar yo\'q</div>';return;}
   const isAdmin=ST.user.role==='admin';
